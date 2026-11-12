@@ -8,6 +8,7 @@ function Breakdown({title,rows}: {title:string; rows:AnalyticsRow[]}) {
   return <section className="traffic-panel"><h3>{title}</h3>{rows.length ? <ul className="traffic-bars">{rows.map(row=><li key={row.label}><div><span>{row.label}</span><strong>{number(row.views)} <small>({total ? Math.round(row.views/total*100) : 0}%)</small></strong></div><div className="traffic-track" aria-hidden="true"><span style={{width:`${total ? row.views/total*100 : 0}%`}}/></div></li>)}</ul> : <p className="traffic-muted">No data in this period.</p>}</section>;
 }
 export function WebsiteAnalytics() {
+  const [expanded,setExpanded] = useState(false);
   const [interval,setInterval] = useState<TrendInterval>('daily');
   const [days,setDays] = useState(30);
   const [ready,setReady] = useState(false);
@@ -18,7 +19,7 @@ export function WebsiteAnalytics() {
   const [attempt,setAttempt] = useState(0);
   useEffect(()=>{try {const saved=Number(sessionStorage.getItem('teams-traffic-range'));if([7,30,90].includes(saved))setDays(saved);const savedInterval=sessionStorage.getItem('teams-traffic-interval');if(['daily','weekly','monthly'].includes(savedInterval || ''))setInterval(savedInterval as TrendInterval);}catch{}setReady(true);},[]);
   useEffect(()=>{
-    if(!ready)return;
+    if(!ready || !expanded)return;
     const controller = new AbortController();
     setLoading(true);setError('');setReport(null);
     try {sessionStorage.setItem('teams-traffic-range',String(days));}catch{}
@@ -28,15 +29,18 @@ export function WebsiteAnalytics() {
       if(!controller.signal.aborted)setReport(data);
     }).catch(()=>{if(!controller.signal.aborted)setError('Website analytics are temporarily unavailable. Your operational data is unaffected.');}).finally(()=>{if(!controller.signal.aborted)setLoading(false);});
     return ()=>controller.abort();
-  },[days,attempt,ready]);
+  },[days,attempt,ready,expanded]);
   useEffect(()=>{if(ready)try{sessionStorage.setItem('teams-traffic-interval',interval);}catch{}},[interval,ready]);
   const report = sample ? sampleAnalytics(days) : liveReport;
   const trend = aggregateTrend(report?.daily || [], interval);
   const trendLabel = interval === 'daily' ? 'Daily' : interval === 'weekly' ? 'Weekly' : 'Monthly';
   const peak = Math.max(1,...trend.map(d=>d.views));
   const points = trend.map((row,i)=>`${20+i/Math.max(1,trend.length-1)*760},${170-row.views/peak*140}`).join(' ');
-  return <section className="website-traffic" aria-labelledby="website-traffic-title" aria-busy={!sample && loading}>
-    <header className="traffic-heading"><div><p className="traffic-eyebrow">Website intelligence</p><h2 id="website-traffic-title">Visitor & property interest</h2><p className="traffic-muted">Public website activity · Cloudflare Web Analytics</p></div><div className="traffic-controls"><button type="button" className="traffic-sample-toggle" aria-pressed={sample} onClick={()=>setSample(value=>!value)}>{sample ? 'Show real traffic' : 'Show sample data'}</button><label className="traffic-range">Period<select aria-label="Analytics period" value={days} onChange={event=>setDays(Number(event.target.value))}>{[7,30,90].map(value=><option key={value} value={value}>Last {value} days</option>)}</select></label></div></header>
+  return <section className="website-traffic" aria-labelledby="website-traffic-title" aria-busy={expanded && !sample && loading}>
+    <header className="traffic-heading"><div><p className="traffic-eyebrow">Website intelligence</p><h2 id="website-traffic-title">Visitor & property interest</h2><p className="traffic-muted">Public website activity · Cloudflare Web Analytics</p></div><button type="button" className="traffic-sample-toggle" aria-expanded={expanded} aria-controls="website-traffic-content" onClick={()=>setExpanded(value=>!value)}>{expanded ? 'Minimize' : 'Expand analytics'} <span aria-hidden="true">{expanded ? '−' : '+'}</span></button></header>
+    <div id="website-traffic-content" hidden={!expanded}>
+    {expanded && <>
+    <div className="traffic-controls"><button type="button" className="traffic-sample-toggle" aria-pressed={sample} onClick={()=>setSample(value=>!value)}>{sample ? 'Show real traffic' : 'Show sample data'}</button><label className="traffic-range">Period<select aria-label="Analytics period" value={days} onChange={event=>setDays(Number(event.target.value))}>{[7,30,90].map(value=><option key={value} value={value}>Last {value} days</option>)}</select></label></div>
     {sample && <div role="status" className="traffic-message"><h3>Sample data — not real traffic</h3><p>Illustrative figures only. Nothing here is recorded as visits or sent to Cloudflare. Choose “Show real traffic” to return to the connected report.</p></div>}
     {!sample && loading ? <div role="status" className="traffic-message">Loading website analytics…</div> : !sample && error ? <div role="alert" className="traffic-message"><p>{error}</p><button onClick={()=>setAttempt(a=>a+1)}>Try again</button></div> : report?.state === 'setup' ? <div className="traffic-message"><h3>Website analytics are not connected yet</h3><p>Connect Teams Management’s Cloudflare Web Analytics to see traffic and property interest here. No visitor figures are available yet.</p></div> : report && <>
       <div className="traffic-metrics">{[['Visits',report.totals.visits,'Arrivals from outside the website'],['Page views',report.totals.views,'Recorded public-page views'],['Property views',report.totals.propertyViews,'Residential & retail detail pages']].map(([label,value,note])=><div key={label}><p>{label}</p><strong>{number(Number(value))}</strong><small>{note}</small></div>)}</div>
@@ -49,5 +53,7 @@ export function WebsiteAnalytics() {
       <p className="traffic-footnote">State / region is unavailable from this source. Country locations are approximate, not visitor addresses.</p>
       <p className="traffic-footnote">Source: {report.host} · Updated {new Date(report.generatedAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}. Visits are arrivals, not unique people. Cloudflare may sample data; blockers and privacy settings can reduce recorded traffic. Admin and tenant pages are excluded. Staff visits to public pages may still be counted. Referral sources describe page views, not completed inquiries.</p>
     </>}
+    </>}
+    </div>
   </section>;
 }
