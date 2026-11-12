@@ -46,9 +46,37 @@ export function normalizeAnalytics(groups: Groups, buildings: AnalyticsBuilding[
 export async function cloudflareAnalytics(env: AnalyticsEnv, buildings: AnalyticsBuilding[], days: number, fetcher = fetch): Promise<AnalyticsReport> {
   const config = analyticsConfig(env);
   if (!config) return {state:'setup',days,generatedAt:new Date().toISOString(),totals:{views:0,visits:0,propertyViews:0},daily:[],segments:[],properties:[],devices:[],channels:[],pages:[]};
-  const response = await fetcher('https://api.cloudflare.com/client/v4/graphql', {method:'POST',headers:{Authorization:`Bearer ${config.token}`,'Content-Type':'application/json'},body:JSON.stringify({query:analyticsQuery(config,buildings,days)}),signal:AbortSignal.timeout(12000)});
-  const result = await response.json() as {errors?: unknown; data?: {viewer?: {accounts?: Groups[]}}};
-  const groups = result.data?.viewer?.accounts?.[0];
-  if (!response.ok || result.errors || !groups) throw Error('Analytics unavailable');
-  return normalizeAnalytics(groups,buildings,days,config.host);
+  // Long adaptive windows can omit newly ingested low-volume events. Read
+  // disjoint seven-day windows, then combine provider counts (never estimates).
+  const now = new Date();
+  const windows: {days:number; end:Date}[] = [];
+  let end = now;
+  for (let remaining = days; remaining > 0;) {
+    const size = Math.min(7, remaining);
+    windows.push({days:size,end});
+    const previous = new Date(end);
+    previous.setUTCDate(previous.getUTCDate() - size + 1);
+    previous.setUTCHours(0,0,0,0);
+    end = new Date(previous.getTime()-1);
+    remaining -= size;
+  }
+  const parts = await Promise.all(windows.map(async window => {
+    const response = await fetcher('https://api.cloudflare.com/client/v4/graphql', {method:'POST',headers:{Authorization:`Bearer ${config.token}`,'Content-Type':'application/json'},body:JSON.stringify({query:analyticsQuery(config,buildings,window.days,window.end)}),signal:AbortSignal.timeout(12000)});
+    const result = await response.json() as {errors?: unknown; data?: {viewer?: {accounts?: Groups[]}}};
+    const groups = result.data?.viewer?.accounts?.[0];
+    if (!response.ok || result.errors || !groups) throw Error('Analytics unavailable');
+    normalizeAnalytics(groups,buildings,window.days,config.host,window.end);
+    return groups;
+  }));
+  const merged: Groups = {daily:[],pages:[],devices:[],channels:[],countries:[]};
+  for (const key of ['daily','pages','devices','channels','countries'] as const) {
+    const rows = new Map<string,Row>();
+    for (const part of parts) for (const row of part[key] || []) {
+      const dimension = JSON.stringify(row.dimensions);
+      const previous = rows.get(dimension);
+      rows.set(dimension,{dimensions:row.dimensions,count:(previous?.count || 0)+row.count,sum:{visits:(previous?.sum.visits || 0)+(row.sum?.visits || 0)}});
+    }
+    merged[key] = [...rows.values()];
+  }
+  return normalizeAnalytics(merged,buildings,days,config.host,now);
 }

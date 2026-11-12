@@ -73,3 +73,31 @@ describe('Calendar traffic grouping and geography',()=>{
   expect(analyticsQuery(analyticsConfig(env)!,buildings,30)).toContain('dimensions{countryName}');
  });
 });
+
+
+describe('Long-range real traffic windows',()=>{
+ it.each([30,90])('combines disjoint short provider windows for %s days',async days=>{
+  const windows:{start:string;end:string}[]=[];
+  const fetcher=vi.fn().mockImplementation(async (_url, options)=>{
+   const query=JSON.parse(options.body).query;
+   const start=query.match(/datetime_geq:"([^"]+)"/)[1];
+   const end=query.match(/datetime_leq:"([^"]+)"/)[1];
+   windows.push({start,end});
+   const daily=[row(2,{date:start.slice(0,10)},1)];
+   return Response.json({data:{viewer:{accounts:[{daily,pages:[row(2,{requestPath:'/'})],devices:[row(2,{deviceType:'desktop'})],channels:[row(2,{refererHost:''})],countries:[row(2,{countryName:'US'})]}]}}});
+  });
+  const result=await cloudflareAnalytics(env,buildings,days,fetcher);
+  expect(windows).toHaveLength(Math.ceil(days/7));
+  for(let i=1;i<windows.length;i++) expect(new Date(windows[i].end).getTime()+1).toBe(new Date(windows[i-1].start).getTime());
+  expect(windows.every(w=>new Date(w.end).getTime()-new Date(w.start).getTime()<7*86400000)).toBe(true);
+  expect(result.daily).toHaveLength(days);
+  expect(result.totals.views).toBe(windows.length*2);
+  expect(result.pages).toContainEqual({label:'/',views:windows.length*2});
+  expect(result.countries).toContainEqual({label:'US',views:windows.length*2});
+ });
+ it('rejects the entire report when any window fails',async()=>{
+  let calls=0;
+  const fetcher=vi.fn().mockImplementation(async()=>++calls===2 ? Response.json({errors:[{}]}) : Response.json({data:{viewer:{accounts:[groups()]}}}));
+  await expect(cloudflareAnalytics(env,buildings,30,fetcher)).rejects.toThrow('Analytics unavailable');
+ });
+});
