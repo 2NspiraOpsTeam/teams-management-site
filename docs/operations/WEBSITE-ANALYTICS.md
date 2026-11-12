@@ -71,3 +71,15 @@ At Jeffrey’s request, Website intelligence starts closed on every fresh dashbo
 Typecheck, 23 analytics tests, production OpenNext build and 1,466 photo checksum checks passed. Canonical homepage returned 200 with the new release header; new client asset contains the disclosure controls. All previous bindings except the release marker compared equal after deployment, including analytics secret presence. Anonymous analytics returned 404. No database or gateway changes.
 
 Exact production-site/host provider query on November 12 returned no rows without errors after tracking was newly enabled. This is not proof of zero actual visitors. Earlier uncollected traffic cannot be reconstructed. Authenticated Admin display and rendered responsive/keyboard interaction remain unverified: the available Admin browser redirects to sign-in, and local harness browser navigation was unavailable. Do not equate deployment and bundle checks with rendered QA or end-to-end reporting.
+
+## Production real reporting verified — 12 November 2026
+
+Authenticated canonical Admin now displays actual provider traffic, not sample data. Read-only reproduction found the exact-host/site 7-day provider query returned events while 30/90-day queries returned empty groups without errors. The cause inside Cloudflare is not established; ingestion acceptance alone was insufficient to diagnose this range-dependent behavior.
+
+Application revision `1189ab8` reads disjoint UTC windows of at most seven calendar days and merges provider counts by dimension. Boundaries do not overlap; any failed, invalid or truncated window fails the entire report rather than publishing partial totals. Existing five-minute server caching, exact-site/host/public-path scope and server-only credentials remain unchanged.
+
+Production runtime `teams-retail-order-runtime-20261106`, active version `1c84551e-81b0-45c9-82ba-75ba37a91728` at 100%, serves fingerprint `analytics-real-1189ab8` through the existing canonical Pages gateway. Unrelated bindings were compared before/after and preserved exactly. No gateway, DNS, database or mail configuration change.
+
+Verified all three canonical authenticated API periods return HTTP 200 with ready real reports, matching the served revision. Actual Admin controls rendered matching nonzero totals for 7/30/90 days, with sample mode off. Fresh navigation remained collapsed. Rendered mobile (390px), tablet (820px) and desktop (1440px) checks confirmed real figures; mobile/tablet had no horizontal overflow. Historical pre-collection traffic remains unavailable; recorded visits may include staff QA and are not unique people.
+
+Validation: 569 tests across 65 files passed (26 analytics tests), production OpenNext build and TypeScript passed, 1,466 staged photo checks passed; recovery/integrity Python checks passed. No fresh email-code login test was performed; verification used the owner's existing authorized Admin session.
