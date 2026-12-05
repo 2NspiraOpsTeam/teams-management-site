@@ -3,6 +3,7 @@
 // config OUTSIDE the public repository. Never prints provider error payloads.
 const fs=require('node:fs');
 const {readRate}=require('./read-rate.cjs');
+const {website}=require('./website.cjs');
 async function snapshot(config,fetcher=fetch,now=new Date()) {
  if(config.wrangler)require('node:child_process').execFileSync(config.wrangler,['whoami'],{timeout:15000,stdio:'pipe',env:{...process.env,CLOUDFLARE_ACCOUNT_ID:config.account_id}});
  const text=fs.readFileSync(config.oauth_config,'utf8');
@@ -38,11 +39,13 @@ async function snapshot(config,fetcher=fetch,now=new Date()) {
   const value=await providerRequest(`https://api.cloudflare.com/client/v4/accounts/${config.account_id}/d1/database/${config.database_id}/query`,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({sql})},'authentication');
   if(!value.result?.[0]?.results?.[0]){diagnostics.authentication='missing-data';throw Error('Authentication monitoring unavailable');}return value.result[0].results[0];
  }
+ // Daily windows stay inside provider retention and reset error deltas daily.
+ const activeSince=config.runtime_error_since&&config.runtime_error_since>day+'T00:00:00Z'?config.runtime_error_since:day+'T00:00:00Z';
  const filter=`datetimeHour_geq:"${day}T00:00:00Z",datetimeHour_leq:"${now.toISOString()}"`;
  const [d1,workers,page,auth]=await Promise.allSettled([
   gql(`d1AnalyticsAdaptiveGroups(limit:20,filter:{${filter}}){dimensions{databaseId}sum{rowsRead rowsWritten}}`,'database'),
-  gql(`account:workersInvocationsAdaptive(limit:100,filter:{datetime_geq:"${day}T00:00:00Z",datetime_leq:"${now.toISOString()}"}){dimensions{status}sum{requests errors}} ${config.runtime?`active:workersInvocationsAdaptive(limit:100,filter:{datetime_geq:"${config.runtime_error_since||day+'T00:00:00Z'}",datetime_leq:"${now.toISOString()}",scriptName:"${config.runtime}"}){dimensions{status}sum{requests errors}}`:""}`,'workers'),
-  fetcher(config.origin+'/',{redirect:'manual',signal:AbortSignal.timeout(12000),headers:{'User-Agent':'TeamsIntegrityMonitor/1.0'}}).then(async r=>({status:r.status,release:r.headers.get('x-teams-release'),html:await r.text()})),
+  gql(`account:workersInvocationsAdaptive(limit:100,filter:{datetime_geq:"${day}T00:00:00Z",datetime_leq:"${now.toISOString()}"}){dimensions{status}sum{requests errors}} ${config.runtime?`active:workersInvocationsAdaptive(limit:100,filter:{datetime_geq:"${activeSince}",datetime_leq:"${now.toISOString()}",scriptName:"${config.runtime}"}){dimensions{status}sum{requests errors}}`:""}`,'workers'),
+  website(config,JSON.parse(fs.readFileSync(__dirname+'/release_contract.json')),fetcher),
   authHealth(),
  ]);
  const problems=[],metrics={};
@@ -67,17 +70,14 @@ async function snapshot(config,fetcher=fetch,now=new Date()) {
   metrics.invocationErrors=active.reduce((n,r)=>n+r.sum.errors,0);
  }else problems.push('Worker usage monitoring unavailable');
  if(page.status==='fulfilled'){
-  if(page.value.status!==200)problems.push('Homepage HTTP '+page.value.status);
-  if(config.expected_release&&page.value.release!==config.expected_release)problems.push('Website release fingerprint changed');
-  const contract=JSON.parse(fs.readFileSync(__dirname+'/release_contract.json'));
-  if(!page.value.html.includes('<title>'+contract.home_title+'</title>')||contract.forbidden_home_copy.some(s=>page.value.html.includes(s)))problems.push('Sharing metadata regression');
+  problems.push(...page.value.problems);Object.assign(metrics,page.value.metrics);
  }else problems.push('Homepage monitoring unavailable');
  if(auth.status==='fulfilled'){
   metrics.loginLockouts=auth.value.lockouts;metrics.loginThrottleExcess=auth.value.throttleExcess;
   if(metrics.loginLockouts>=3)problems.push('Repeated sign-in lockouts in the last hour');
   if(metrics.loginThrottleExcess>=20)problems.push('Unusual sign-in request volume in the last hour');
  }else problems.push('Authentication monitoring unavailable');
- return {at:now.toISOString(),day,runtime:config.runtime?config.runtime+(config.runtime_error_since?'@'+config.runtime_error_since:''):undefined,errorBaseline:config.runtime_error_since?0:undefined,metrics,problems,diagnostics,limits:config.limits,usageCaveat:'Worker invocations are an analytics proxy, not the enforced billable counter. Provider data can lag. Failed-login classifications are logged separately.'};
+ return {at:now.toISOString(),day,runtime:config.runtime?config.runtime+'@'+activeSince:undefined,errorBaseline:config.runtime_error_since&&config.runtime_error_since===activeSince?0:undefined,metrics,problems,diagnostics,limits:config.limits,usageCaveat:'Worker invocations are an analytics proxy, not the enforced billable counter. Provider data can lag. Failed-login classifications are logged separately.'};
 }
 function evaluate(current,prior={}) {
  const monitoring=p=>p.endsWith('monitoring unavailable');

@@ -56,12 +56,13 @@ it('recovers one transient provider failure, accepts empty errors arrays, and ne
  const contract=JSON.parse(fs.readFileSync(new URL('../scripts/integrity/release_contract.json',import.meta.url),'utf8'));
  let attempts=0;
  try{
-  const result=await snapshot({oauth_config:oauth,account_id:'test',database_id:'test',origin:'https://test.invalid'},async(url:string,init:any)=>{
-   if(url==='https://test.invalid/')return new Response('<title>'+contract.home_title+'</title>');
+  const result=await snapshot({oauth_config:oauth,account_id:'test',database_id:'test',origin:'https://test.invalid',runtime:'current-runtime',runtime_error_since:'2026-10-01T00:00:00Z'},async(url:string,init:any)=>{
+   if(url==='https://test.invalid/')return new Response('<title>'+contract.home_title+'</title>',{headers:{'content-type':'text/html'}});
    if(url.includes('/d1/'))return Response.json({success:true,errors:[],result:[{results:[{lockouts:0,throttleExcess:0}]}]});
    if(init.body.includes('d1Analytics')){if(++attempts===1)return Response.json({errors:[{message:'private-provider-payload'}]},{status:503});return Response.json({errors:[],data:{viewer:{accounts:[{d1AnalyticsAdaptiveGroups:[{sum:{rowsRead:12,rowsWritten:0}}]}]}}});}
+   expect(init.body).toContain('current-runtime');expect(init.body).not.toContain('2026-10-01');expect(init.body).toContain('2026-12-05T00:00:00Z');
    return Response.json({data:{viewer:{accounts:[{account:[]}]}}});
-  });
+  },new Date('2026-12-05T12:00:00Z'));
   expect(attempts).toBe(2);expect(result.problems).toEqual([]);expect(result.metrics.rowsRead).toBe(12);expect(JSON.stringify(result)).not.toContain('private-provider-payload');
  }finally{fs.rmSync(dir,{recursive:true});}
 });
