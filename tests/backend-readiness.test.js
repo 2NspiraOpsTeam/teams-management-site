@@ -421,7 +421,7 @@ describe("local SQLite-backed auth, isolation and persistence (mail stubbed)", (
   });
   it("D1-first notification records Gmail outcome and suppresses retry/concurrent duplication", async () => {
     state.env.INQUIRY_FROM = "sender@example.test";
-    state.env.INQUIRY_NOTIFY_TO = "destination@example.test";
+    state.env.INQUIRY_NOTIFY_TO = "destination@example.test, second@example.test, DESTINATION@example.test";
     state.env.INQUIRY_QA_TO = "qa@example.test";
     const id = crypto.randomUUID();
     state.env.INQUIRY_QA_ID = id;
@@ -440,7 +440,7 @@ describe("local SQLite-backed auth, isolation and persistence (mail stubbed)", (
     await Promise.all(state.jobs);
     expect(state.mail).toEqual([
       {
-        to: "destination@example.test, qa@example.test",
+        to: "destination@example.test, second@example.test, qa@example.test",
         id,
         qa: true,
         persisted: true,
@@ -456,7 +456,7 @@ describe("local SQLite-backed auth, isolation and persistence (mail stubbed)", (
       state: "sent",
       attempts: 1,
       provider_id: "local-mail",
-      destination: "destination@example.test, qa@example.test",
+      destination: "destination@example.test, second@example.test, qa@example.test",
     });
     expect((await contact.POST(post("/contact", input))).status).toBe(200);
     const { attemptInquiryNotification } =
