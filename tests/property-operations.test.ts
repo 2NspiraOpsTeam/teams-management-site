@@ -214,8 +214,33 @@ it('configures internal thresholds/status labels, validates staff/date input and
  const l=await createLease();expect((await request('renewals/'+l.id,'PATCH',{revision:1,status:'notice_sent',staff_email:'unknown@example.test'})).status).toBe(400);expect((await request('renewals/'+l.id,'PATCH',{revision:1,status:'notice_sent',last_contact_date:'2026-02-30'})).status).toBe(400);
  state.actor=null;for(const p of ['renewals','renewals/print','renewals/export'])expect((await request(p,p==='renewals'?'GET':'POST')).status).toBe(401);state.actor={db:state.db,email:'admin@example.test'};expect((await request('renewals/'+l.id,'PATCH',{revision:1,status:'notice_sent'},{origin:'https://foreign.test'})).status).toBe(401);
 });
-it('exports and prints the whole filtered renewal worklist, excluding other properties and using identical calculation rules',async()=>{
- await createLease({lease_end:'2026-11-15'});await createLease({unit_id:'u2',lease_end:'2026-11-30',holders:[holder('t2')]});const r=await request('renewals/export?buildingId=b1&month=2026-11&format=csv','POST');expect(r.status).toBe(200);expect(r.headers.get('x-export-rows')).toBe('1');const csv=await r.text();expect(csv).toContain('QA One');expect(csv).not.toContain('QA Two');expect((await(await request('renewals/print?buildingId=b1&month=2026-11','POST')).json()).items).toHaveLength(1);
+it.each([
+  // New York: 23:59 on the last lease day, then 00:00 the next day.
+  ['2026-11-16T04:59:00Z', '', 1],
+  ['2026-11-16T05:00:00Z', '', 0],
+  ['2026-11-16T05:00:00Z', '&view=all', 1],
+] as const)('exports and prints the filtered renewal worklist at %s with filter "%s" (%i rows)', async (instant, view, count) => {
+  vi.useFakeTimers({toFake: ['Date']});
+  try {
+    vi.setSystemTime(new Date(instant));
+    await createLease({lease_end:'2026-11-15'});
+    await createLease({unit_id:'u2',lease_end:'2026-11-30',holders:[holder('t2')]});
+    const query = '?buildingId=b1&month=2026-11' + view;
+    const result = await request('renewals/export' + query + '&format=csv', 'POST');
+    expect(result.status).toBe(200);
+    expect(result.headers.get('x-export-rows')).toBe(String(count));
+    const csv = await result.text();
+    if (count) expect(csv).toContain('QA One');
+    else expect(csv).not.toContain('QA One');
+    expect(csv).not.toContain('QA Two');
+    const print = await request('renewals/print' + query, 'POST');
+    expect(print.status).toBe(200);
+    const {items} = await print.json();
+    expect(items).toHaveLength(count);
+    expect(JSON.stringify(items)).not.toContain('QA Two');
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('does not remove an expiration merely because staff record non-renewal; only the authorized underlying assignment or agreement change does',async()=>{
